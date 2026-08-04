@@ -1,0 +1,103 @@
+const Service = require('../models/serviceModel');
+const catchAsync = require('../utils/catchAsync');
+const AppError = require('../utils/appError');
+
+exports.createService = catchAsync(async (req, res, next) => {
+  const newService = await Service.create({
+    name: req.body.name,
+    description: req.body.description,
+    price: req.body.price,
+    duration: req.body.duration,
+    category: req.body.category,
+    coach: req.user.id, // on force le coach connecté, jamais depuis req.body
+  });
+
+  res.status(201).json({
+    status: 'success',
+    data: {
+      service: newService,
+    },
+  });
+});
+
+exports.getAllServices = catchAsync(async (req, res, next) => {
+  const services = await Service.find();
+
+  res.status(200).json({
+    status: 'success',
+    results: services.length,
+    data: {
+      services,
+    },
+  });
+});
+
+exports.getService = catchAsync(async (req, res, next) => {
+  const service = await Service.findById(req.params.id).populate(
+    'coach',
+    'name email'
+  );
+
+  if (!service) {
+    return next(new AppError('No service found with that ID', 404));
+  }
+
+  res.status(200).json({
+    status: 'success',
+    data: {
+      service,
+    },
+  });
+});
+
+exports.updateService = catchAsync(async (req, res, next) => {
+  const service = await Service.findById(req.params.id);
+
+  if (!service) {
+    return next(new AppError('No service found with that ID', 404));
+  }
+
+  // Vérifier que le coach connecté est bien le propriétaire du service
+  if (service.coach.toString() !== req.user.id) {
+    return next(
+      new AppError('You can only update your own services', 403)
+    );
+  }
+
+  const updatedService = await Service.findByIdAndUpdate(
+    req.params.id,
+    req.body,
+    {
+      new: true,
+      runValidators: true,
+    }
+  );
+
+  res.status(200).json({
+    status: 'success',
+    data: {
+      service: updatedService,
+    },
+  });
+});
+
+exports.deleteService = catchAsync(async (req, res, next) => {
+  const service = await Service.findById(req.params.id);
+
+  if (!service) {
+    return next(new AppError('No service found with that ID', 404));
+  }
+
+  if (service.coach.toString() !== req.user.id) {
+    return next(
+      new AppError('You can only delete your own services', 403)
+    );
+  }
+
+  await Service.findByIdAndDelete(req.params.id);
+
+  res.status(204).json({
+    status: 'success',
+    data: null,
+  });
+});
