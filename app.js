@@ -20,10 +20,12 @@ app.get('/', (req, res) => {
 });
 const userRouter = require('./routes/userRoutes');
 const serviceRouter = require('./routes/serviceRoutes');
+const availabilityRouter = require('./routes/availabilityRoutes');
 const globalErrorHandler = require('./controllers/errorController');
 
 app.use('/api/v1/users', userRouter);
 app.use('/api/v1/services', serviceRouter);
+app.use('/api/v1/availabilities', availabilityRouter);
 
 app.use(globalErrorHandler);
 
