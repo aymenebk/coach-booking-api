@@ -2,6 +2,38 @@ const express = require('express');
 const morgan = require('morgan');
 
 const app = express();
+app.set('query parser', 'extended')
+
+const helmet = require('helmet');
+const rateLimit = require('express-rate-limit');
+
+
+app.use(helmet()); // sécurise les headers HTTP
+
+const limiter = rateLimit({
+  max: 100, // 100 requêtes...
+  windowMs: 60 * 60 * 1000, // ...par heure...
+  message: 'Too many requests from this IP, please try again in an hour',
+});
+app.use('/api', limiter); // ...appliqué uniquement aux routes API
+
+// Sanitize manuel compatible Express 5 (contourne le bug de req.query en lecture seule)
+const sanitize = (obj) => {
+  if (!obj || typeof obj !== 'object') return;
+  Object.keys(obj).forEach((key) => {
+    if (key.startsWith('$') || key.includes('.')) {
+      delete obj[key];
+    } else if (typeof obj[key] === 'object' && obj[key] !== null) {
+      sanitize(obj[key]);
+    }
+  });
+};
+
+app.use((req, res, next) => {
+  sanitize(req.body);
+  sanitize(req.params);
+  next();
+});
 
 // Middleware de logging en dev uniquement
 if (process.env.NODE_ENV === 'development') {

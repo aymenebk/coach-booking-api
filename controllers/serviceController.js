@@ -1,6 +1,7 @@
 const Service = require('../models/serviceModel');
 const catchAsync = require('../utils/catchAsync');
 const AppError = require('../utils/appError');
+const APIFeatures = require('../utils/apiFeatures');
 
 exports.createService = catchAsync(async (req, res, next) => {
   const newService = await Service.create({
@@ -20,8 +21,15 @@ exports.createService = catchAsync(async (req, res, next) => {
   });
 });
 
+
 exports.getAllServices = catchAsync(async (req, res, next) => {
-  const services = await Service.find();
+  const features = new APIFeatures(Service.find(), req.query)
+    .filter()
+    .sort()
+    .limitFields()
+    .paginate();
+
+  const services = await features.query;
 
   res.status(200).json({
     status: 'success',
