@@ -3,6 +3,9 @@ const Availability = require('../models/availabilityModel');
 const Service = require('../models/serviceModel');
 const catchAsync = require('../utils/catchAsync');
 const AppError = require('../utils/appError');
+const Email = require('../utils/email');
+const User = require('../models/userModel');
+const stripe = require('stripe')(process.env.STRIPE_SECRET_KEY);
 
 exports.createBooking = catchAsync(async (req, res, next) => {
   const { serviceId, availabilityId } = req.body;
@@ -37,11 +40,73 @@ exports.createBooking = catchAsync(async (req, res, next) => {
   availability.status = 'booked';
   await availability.save();
 
+    // Envoi de l'email de confirmation (ne bloque pas si ça échoue)
+  try {
+    const user = await User.findById(req.user.id);
+    await new Email(user, {
+      serviceName: service.name,
+      startTime: availability.startTime,
+    }).sendBookingConfirmation();
+  } catch (err) {
+    console.log('Error sending confirmation email:', err.message);
+  }
+
   res.status(201).json({
     status: 'success',
     data: {
       booking: newBooking,
     },
+  });
+});
+
+exports.getCheckoutSession = catchAsync(async (req, res, next) => {
+  const { serviceId, availabilityId } = req.body;
+
+  // 1) Vérifier que le service existe
+  const service = await Service.findById(serviceId);
+  if (!service) {
+    return next(new AppError('No service found with that ID', 404));
+  }
+
+  // 2) Vérifier que le créneau existe et est toujours disponible
+  const availability = await Availability.findById(availabilityId);
+  if (!availability) {
+    return next(new AppError('No availability found with that ID', 404));
+  }
+
+  if (availability.status !== 'available') {
+    return next(
+      new AppError('This slot is no longer available. Please choose another one.', 400)
+    );
+  }
+
+  // 3) Créer la session de paiement Stripe
+  const session = await stripe.checkout.sessions.create({
+    payment_method_types: ['card'],
+    mode: 'payment',
+    success_url: `${req.protocol}://${req.get('host')}/api/v1/bookings/checkout-success`,
+    cancel_url: `${req.protocol}://${req.get('host')}/api/v1/services/${serviceId}`,
+    customer_email: req.user.email,
+    client_reference_id: `${req.user.id}|${serviceId}|${availabilityId}`,
+    line_items: [
+      {
+        price_data: {
+          currency: 'eur',
+          unit_amount: service.price * 100, // Stripe travaille en centimes
+          product_data: {
+            name: service.name,
+            description: service.description,
+          },
+        },
+        quantity: 1,
+      },
+    ],
+  });
+
+  // 4) Renvoyer l'URL de paiement au client
+  res.status(200).json({
+    status: 'success',
+    session,
   });
 });
 
@@ -97,3 +162,43 @@ exports.cancelBooking = catchAsync(async (req, res, next) => {
     },
   });
 });
+exports.webhookCheckout = async (req, res, next) => {
+  const signature = req.headers['stripe-signature'];
+
+  let event;
+  try {
+    event = stripe.webhooks.constructEvent(
+      req.body,
+      signature,
+      process.env.STRIPE_WEBHOOK_SECRET
+    );
+  } catch (err) {
+    return res.status(400).send(`Webhook error: ${err.message}`);
+  }
+
+  if (event.type === 'checkout.session.completed') {
+    const session = event.data.object;
+    const [userId, serviceId, availabilityId] =
+      session.client_reference_id.split('|');
+
+    const availability = await Availability.findById(availabilityId);
+
+    // Double vérification de sécurité : le créneau est-il toujours dispo ?
+    if (!availability || availability.status !== 'available') {
+      console.log('Slot no longer available, refund needed manually');
+      return res.status(200).json({ received: true });
+    }
+
+    await Booking.create({
+      user: userId,
+      service: serviceId,
+      availability: availabilityId,
+      price: session.amount_total / 100,
+    });
+
+    availability.status = 'booked';
+    await availability.save();
+  }
+
+  res.status(200).json({ received: true });
+};

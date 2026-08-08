@@ -1,5 +1,6 @@
 const express = require('express');
 const morgan = require('morgan');
+const bookingController = require('./controllers/bookingController');
 
 const app = express();
 app.set('query parser', 'extended')
@@ -39,6 +40,12 @@ app.use((req, res, next) => {
 if (process.env.NODE_ENV === 'development') {
   app.use(morgan('dev'));
 }
+
+app.post(
+  '/webhook-checkout',
+  express.raw({ type: 'application/json' }),
+  bookingController.webhookCheckout
+);
 
 // Middleware pour parser le JSON envoyé dans le body des requêtes
 app.use(express.json());
