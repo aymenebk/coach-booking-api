@@ -15,6 +15,7 @@ const limiter = rateLimit({
   max: 100, // 100 requêtes...
   windowMs: 60 * 60 * 1000, // ...par heure...
   message: 'Too many requests from this IP, please try again in an hour',
+  skip: () => process.env.NODE_ENV === 'test', // les tests envoient des centaines de requêtes
 });
 app.use('/api', limiter); // ...appliqué uniquement aux routes API
 
@@ -55,8 +56,13 @@ app.get('/', (req, res) => {
   res.status(200).json({
     status: 'success',
     message: 'API is running ',
+    docs: '/api-docs',
   });
 });
+
+// Documentation interactive (Swagger UI) générée depuis docs/openapi.json
+const swaggerUi = require('swagger-ui-express');
+app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(require('./docs/openapi.json')));
 const userRouter = require('./routes/userRoutes');
 const serviceRouter = require('./routes/serviceRoutes');
 const availabilityRouter = require('./routes/availabilityRoutes');
@@ -72,6 +78,12 @@ app.use('/api/v1/services', serviceRouter);
 app.use('/api/v1/availabilities', availabilityRouter);
 app.use('/api/v1/bookings', bookingRouter);
 app.use('/api/v1/reviews', reviewRouter);
+
+// Route inconnue : réponse JSON 404 au lieu de la page HTML par défaut d'Express
+const AppError = require('./utils/appError');
+app.use((req, res, next) => {
+  next(new AppError(`Can't find ${req.originalUrl} on this server`, 404));
+});
 
 
 app.use(globalErrorHandler);

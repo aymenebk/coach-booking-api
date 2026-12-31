@@ -1,0 +1,22 @@
+# Lance l'API et une base MongoDB locale : docker compose up --build
+services:
+  api:
+    build: .
+    ports:
+      - '3000:3000'
+    environment:
+      DATABASE: mongodb://mongo:27017/bookit
+      JWT_SECRET: ${JWT_SECRET:-change-me-local-dev-secret-32-chars-min}
+      JWT_EXPIRES_IN: 90d
+      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-sk_test_replace_me}
+      STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-whsec_replace_me}
+    depends_on:
+      - mongo
+
+  mongo:
+    image: mongo:8
+    volumes:
+      - mongo-data:/data/db
+
+volumes:
+  mongo-data:

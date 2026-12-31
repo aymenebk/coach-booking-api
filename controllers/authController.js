@@ -33,7 +33,8 @@ exports.signup = catchAsync(async (req, res, next) => {
     email: req.body.email,
     password: req.body.password,
     passwordConfirm: req.body.passwordConfirm,
-    role: req.body.role,
+    // Jamais "admin" depuis l'inscription publique : seuls client ou coach
+    role: req.body.role === 'coach' ? 'coach' : 'user',
   });
 
   // Envoi de l'email de bienvenue (ne bloque pas si ça échoue)

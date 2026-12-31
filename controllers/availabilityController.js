@@ -20,7 +20,8 @@ exports.createAvailability = catchAsync(async (req, res, next) => {
 exports.getAllAvailabilities = catchAsync(async (req, res, next) => {
   // Permet de filtrer par coach via ?coach=<id> dans l'URL, sinon renvoie tout
   const filter = {};
-  if (req.query.coach) filter.coach = req.query.coach;
+  // String() : refuse les objets du type ?coach[$ne]=x (injection NoSQL)
+  if (req.query.coach) filter.coach = String(req.query.coach);
 
   const availabilities = await Availability.find(filter);
 
@@ -71,19 +72,16 @@ exports.updateAvailability = catchAsync(async (req, res, next) => {
     );
   }
 
-  const updatedAvailability = await Availability.findByIdAndUpdate(
-    req.params.id,
-    req.body,
-    {
-      new: true,
-      runValidators: true,
-    }
-  );
+  // Seuls les horaires sont modifiables (jamais coach ni status depuis le body).
+  // save() plutôt que findByIdAndUpdate : le validateur endTime > startTime a besoin du document.
+  if (req.body.startTime !== undefined) availability.startTime = req.body.startTime;
+  if (req.body.endTime !== undefined) availability.endTime = req.body.endTime;
+  await availability.save();
 
   res.status(200).json({
     status: 'success',
     data: {
-      availability: updatedAvailability,
+      availability,
     },
   });
 });

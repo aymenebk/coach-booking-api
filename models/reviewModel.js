@@ -61,9 +61,9 @@ reviewSchema.statics.calcAverageRatings = async function (serviceId) {
 };
 
 // Après chaque sauvegarde d'un avis, on recalcule la moyenne du service concerné
-reviewSchema.post('save', function () {
+reviewSchema.post('save', async function () {
   // "this.constructor" pointe vers le modèle Review lui-même
-  this.constructor.calcAverageRatings(this.service);
+  await this.constructor.calcAverageRatings(this.service);
 });
 
 const Review = mongoose.model('Review', reviewSchema);
