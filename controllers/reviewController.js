@@ -64,6 +64,7 @@ exports.deleteReview = catchAsync(async (req, res, next) => {
   }
 
   await Review.findByIdAndDelete(req.params.id);
+  await Review.calcAverageRatings(review.service);
 
   res.status(204).json({
     status: 'success',

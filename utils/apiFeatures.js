@@ -9,10 +9,13 @@ class APIFeatures {
   const excludedFields = ['page', 'sort', 'limit', 'fields'];
   excludedFields.forEach((field) => delete queryObj[field]);
 
-  // Convertit récursivement les strings numériques en vrais Number
+  // Convertit récursivement les strings numériques en vrais Number,
+  // et retire les opérateurs Mongo envoyés tels quels (?name[$where]=...) : injection NoSQL
   const convertNumbers = (obj) => {
     Object.keys(obj).forEach((key) => {
-      if (typeof obj[key] === 'object' && obj[key] !== null) {
+      if (key.startsWith('$')) {
+        delete obj[key];
+      } else if (typeof obj[key] === 'object' && obj[key] !== null) {
         convertNumbers(obj[key]);
       } else if (!isNaN(obj[key]) && obj[key] !== '') {
         obj[key] = Number(obj[key]);

@@ -1,0 +1,25 @@
+# Déploiement gratuit sur Render : New > Blueprint > choisir ce dépôt.
+# Les secrets (sync: false) se saisissent dans le tableau de bord Render.
+services:
+  - type: web
+    name: bookit-api
+    runtime: node
+    plan: free
+    buildCommand: npm ci --omit=dev
+    startCommand: node server.js
+    healthCheckPath: /
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: JWT_EXPIRES_IN
+        value: 90d
+      - key: JWT_SECRET
+        generateValue: true
+      - key: DATABASE
+        sync: false
+      - key: DATABASE_PASSWORD
+        sync: false
+      - key: STRIPE_SECRET_KEY
+        sync: false
+      - key: STRIPE_WEBHOOK_SECRET
+        sync: false

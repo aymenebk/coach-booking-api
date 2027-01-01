@@ -72,19 +72,16 @@ exports.updateService = catchAsync(async (req, res, next) => {
     );
   }
 
-  const updatedService = await Service.findByIdAndUpdate(
-    req.params.id,
-    req.body,
-    {
-      new: true,
-      runValidators: true,
-    }
-  );
+  // Liste blanche : jamais coach ni les notes depuis le body
+  ['name', 'description', 'price', 'duration', 'category'].forEach((field) => {
+    if (req.body[field] !== undefined) service[field] = req.body[field];
+  });
+  await service.save();
 
   res.status(200).json({
     status: 'success',
     data: {
-      service: updatedService,
+      service,
     },
   });
 });

@@ -7,45 +7,90 @@ const Email = require('../utils/email');
 const User = require('../models/userModel');
 const stripe = require('stripe')(process.env.STRIPE_SECRET_KEY);
 
-exports.createBooking = catchAsync(async (req, res, next) => {
-  const { serviceId, availabilityId } = req.body;
-
-  // 1) Vérifier que le service existe
+// Vérifie que le service et le créneau existent, vont ensemble et que le créneau est réservable
+const findBookableSlot = async (serviceId, availabilityId) => {
   const service = await Service.findById(serviceId);
-  if (!service) {
-    return next(new AppError('No service found with that ID', 404));
-  }
+  if (!service) throw new AppError('No service found with that ID', 404);
 
-  // 2) Vérifier que le créneau existe ET est toujours disponible
   const availability = await Availability.findById(availabilityId);
   if (!availability) {
-    return next(new AppError('No availability found with that ID', 404));
+    throw new AppError('No availability found with that ID', 404);
   }
 
-  if (availability.status !== 'available') {
+  // Empêche de réserver le service d'un coach sur le créneau d'un autre coach
+  if (!availability.coach.equals(service.coach)) {
+    throw new AppError(
+      'This slot does not belong to the coach of this service',
+      400
+    );
+  }
+
+  if (availability.status !== 'available' || availability.startTime <= Date.now()) {
+    throw new AppError(
+      'This slot is no longer available. Please choose another one.',
+      400
+    );
+  }
+
+  return { service, availability };
+};
+
+// Passe le créneau à "booked" en une seule opération atomique :
+// si deux clients réservent en même temps, un seul obtient le créneau
+const claimSlot = (availabilityId) =>
+  Availability.findOneAndUpdate(
+    { _id: availabilityId, status: 'available' },
+    { status: 'booked' },
+    { returnDocument: 'after' }
+  );
+
+const releaseSlot = (availabilityId) =>
+  Availability.updateOne(
+    { _id: availabilityId, status: 'booked' },
+    { status: 'available' }
+  );
+
+// Réserve le créneau puis crée la réservation ; libère le créneau si la création échoue
+const bookSlot = async ({ userId, serviceId, availabilityId, price }) => {
+  const claimed = await claimSlot(availabilityId);
+  if (!claimed) return null;
+
+  try {
+    const booking = await Booking.create({
+      user: userId,
+      service: serviceId,
+      availability: availabilityId,
+      price,
+    });
+    return { booking, availability: claimed };
+  } catch (err) {
+    await releaseSlot(availabilityId);
+    throw err;
+  }
+};
+
+exports.createBooking = catchAsync(async (req, res, next) => {
+  const { serviceId, availabilityId } = req.body;
+  const { service } = await findBookableSlot(serviceId, availabilityId);
+
+  const result = await bookSlot({
+    userId: req.user.id,
+    serviceId,
+    availabilityId,
+    price: service.price,
+  });
+  if (!result) {
     return next(
       new AppError('This slot is no longer available. Please choose another one.', 400)
     );
   }
 
-  // 3) Créer la réservation
-  const newBooking = await Booking.create({
-    user: req.user.id,
-    service: serviceId,
-    availability: availabilityId,
-    price: service.price,
-  });
-
-  // 4) Marquer le créneau comme réservé (empêche un autre client de le prendre)
-  availability.status = 'booked';
-  await availability.save();
-
-    // Envoi de l'email de confirmation (ne bloque pas si ça échoue)
+  // Envoi de l'email de confirmation (ne bloque pas si ça échoue)
   try {
     const user = await User.findById(req.user.id);
     await new Email(user, {
       serviceName: service.name,
-      startTime: availability.startTime,
+      startTime: result.availability.startTime,
     }).sendBookingConfirmation();
   } catch (err) {
     console.log('Error sending confirmation email:', err.message);
@@ -54,33 +99,16 @@ exports.createBooking = catchAsync(async (req, res, next) => {
   res.status(201).json({
     status: 'success',
     data: {
-      booking: newBooking,
+      booking: result.booking,
     },
   });
 });
 
 exports.getCheckoutSession = catchAsync(async (req, res, next) => {
   const { serviceId, availabilityId } = req.body;
+  const { service } = await findBookableSlot(serviceId, availabilityId);
 
-  // 1) Vérifier que le service existe
-  const service = await Service.findById(serviceId);
-  if (!service) {
-    return next(new AppError('No service found with that ID', 404));
-  }
-
-  // 2) Vérifier que le créneau existe et est toujours disponible
-  const availability = await Availability.findById(availabilityId);
-  if (!availability) {
-    return next(new AppError('No availability found with that ID', 404));
-  }
-
-  if (availability.status !== 'available') {
-    return next(
-      new AppError('This slot is no longer available. Please choose another one.', 400)
-    );
-  }
-
-  // 3) Créer la session de paiement Stripe
+  // Créer la session de paiement Stripe
   const session = await stripe.checkout.sessions.create({
     payment_method_types: ['card'],
     mode: 'payment',
@@ -92,7 +120,7 @@ exports.getCheckoutSession = catchAsync(async (req, res, next) => {
       {
         price_data: {
           currency: 'eur',
-          unit_amount: service.price * 100, // Stripe travaille en centimes
+          unit_amount: Math.round(service.price * 100), // Stripe travaille en centimes
           product_data: {
             name: service.name,
             description: service.description,
@@ -103,7 +131,7 @@ exports.getCheckoutSession = catchAsync(async (req, res, next) => {
     ],
   });
 
-  // 4) Renvoyer l'URL de paiement au client
+  // Renvoyer l'URL de paiement au client
   res.status(200).json({
     status: 'success',
     session,
@@ -148,20 +176,28 @@ exports.cancelBooking = catchAsync(async (req, res, next) => {
     );
   }
 
-  booking.status = 'cancelled';
-  await booking.save();
+  // Atomique : une réservation déjà annulée ne peut pas libérer le créneau une 2e fois
+  // (sinon elle libérerait le créneau d'un autre client qui l'a réservé entre-temps)
+  const cancelled = await Booking.findOneAndUpdate(
+    { _id: booking._id, status: 'confirmed' },
+    { status: 'cancelled' },
+    { returnDocument: 'after' }
+  );
+  if (!cancelled) {
+    return next(new AppError('Only a confirmed booking can be cancelled', 400));
+  }
 
   // Libérer le créneau pour qu'un autre client puisse réserver
-  booking.availability.status = 'available';
-  await booking.availability.save();
+  await releaseSlot(booking.availability._id);
 
   res.status(200).json({
     status: 'success',
     data: {
-      booking,
+      booking: cancelled,
     },
   });
 });
+
 exports.webhookCheckout = async (req, res, next) => {
   const signature = req.headers['stripe-signature'];
 
@@ -181,23 +217,17 @@ exports.webhookCheckout = async (req, res, next) => {
     const [userId, serviceId, availabilityId] =
       session.client_reference_id.split('|');
 
-    const availability = await Availability.findById(availabilityId);
-
-    // Double vérification de sécurité : le créneau est-il toujours dispo ?
-    if (!availability || availability.status !== 'available') {
-      console.log('Slot no longer available, refund needed manually');
-      return res.status(200).json({ received: true });
-    }
-
-    await Booking.create({
-      user: userId,
-      service: serviceId,
-      availability: availabilityId,
+    const result = await bookSlot({
+      userId,
+      serviceId,
+      availabilityId,
       price: session.amount_total / 100,
     });
 
-    availability.status = 'booked';
-    await availability.save();
+    // Le créneau a été pris entre le paiement et le webhook
+    if (!result) {
+      console.log('Slot no longer available, refund needed manually');
+    }
   }
 
   res.status(200).json({ received: true });

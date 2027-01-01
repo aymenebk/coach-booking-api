@@ -1,0 +1,340 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "BookIt API",
+    "version": "1.0.0",
+    "description": "REST API for a fitness coaching booking platform. Coaches publish services and time slots; clients book and pay online.\n\nAuthenticate with `POST /users/login`, then click **Authorize** and paste the token."
+  },
+  "servers": [{ "url": "/api/v1" }],
+  "tags": [
+    { "name": "Users" },
+    { "name": "Services" },
+    { "name": "Availabilities" },
+    { "name": "Bookings" },
+    { "name": "Reviews" }
+  ],
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": { "type": "http", "scheme": "bearer", "bearerFormat": "JWT" }
+    },
+    "parameters": {
+      "Id": { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }
+    },
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "properties": {
+          "status": { "type": "string", "example": "fail" },
+          "message": { "type": "string" }
+        }
+      },
+      "User": {
+        "type": "object",
+        "properties": {
+          "_id": { "type": "string" },
+          "name": { "type": "string" },
+          "email": { "type": "string", "format": "email" },
+          "role": { "type": "string", "enum": ["user", "coach", "admin"] }
+        }
+      },
+      "AuthResponse": {
+        "type": "object",
+        "properties": {
+          "status": { "type": "string", "example": "success" },
+          "token": { "type": "string" },
+          "data": { "type": "object", "properties": { "user": { "$ref": "#/components/schemas/User" } } }
+        }
+      },
+      "ServiceInput": {
+        "type": "object",
+        "required": ["name", "description", "price", "duration", "category"],
+        "properties": {
+          "name": { "type": "string", "example": "Personal training" },
+          "description": { "type": "string", "example": "One-on-one strength session" },
+          "price": { "type": "number", "example": 40 },
+          "duration": { "type": "integer", "description": "Minutes", "example": 60 },
+          "category": { "type": "string", "enum": ["musculation", "cardio", "yoga", "nutrition", "other"] }
+        }
+      },
+      "Service": {
+        "allOf": [
+          { "$ref": "#/components/schemas/ServiceInput" },
+          {
+            "type": "object",
+            "properties": {
+              "_id": { "type": "string" },
+              "coach": { "type": "string" },
+              "ratingsAverage": { "type": "number" },
+              "ratingsQuantity": { "type": "integer" }
+            }
+          }
+        ]
+      },
+      "AvailabilityInput": {
+        "type": "object",
+        "required": ["startTime", "endTime"],
+        "properties": {
+          "startTime": { "type": "string", "format": "date-time" },
+          "endTime": { "type": "string", "format": "date-time" }
+        }
+      },
+      "Availability": {
+        "allOf": [
+          { "$ref": "#/components/schemas/AvailabilityInput" },
+          {
+            "type": "object",
+            "properties": {
+              "_id": { "type": "string" },
+              "coach": { "type": "string" },
+              "status": { "type": "string", "enum": ["available", "booked", "past"] }
+            }
+          }
+        ]
+      },
+      "BookingInput": {
+        "type": "object",
+        "required": ["serviceId", "availabilityId"],
+        "properties": {
+          "serviceId": { "type": "string" },
+          "availabilityId": { "type": "string" }
+        }
+      },
+      "Booking": {
+        "type": "object",
+        "properties": {
+          "_id": { "type": "string" },
+          "user": { "type": "string" },
+          "service": { "type": "string" },
+          "availability": { "type": "string" },
+          "price": { "type": "number" },
+          "status": { "type": "string", "enum": ["confirmed", "cancelled", "completed"] }
+        }
+      },
+      "ReviewInput": {
+        "type": "object",
+        "required": ["serviceId", "review", "rating"],
+        "properties": {
+          "serviceId": { "type": "string" },
+          "review": { "type": "string" },
+          "rating": { "type": "integer", "minimum": 1, "maximum": 5 }
+        }
+      }
+    },
+    "responses": {
+      "BadRequest": { "description": "Invalid input", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+      "Unauthorized": { "description": "Missing or invalid token", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+      "Forbidden": { "description": "Not allowed for this user", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+      "NotFound": { "description": "Not found", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
+    }
+  },
+  "paths": {
+    "/users/signup": {
+      "post": {
+        "tags": ["Users"],
+        "summary": "Create an account (role: user or coach)",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["name", "email", "password", "passwordConfirm"],
+                "properties": {
+                  "name": { "type": "string" },
+                  "email": { "type": "string", "format": "email" },
+                  "password": { "type": "string", "minLength": 8 },
+                  "passwordConfirm": { "type": "string" },
+                  "role": { "type": "string", "enum": ["user", "coach"], "default": "user" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": { "description": "Created", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AuthResponse" } } } },
+          "400": { "$ref": "#/components/responses/BadRequest" }
+        }
+      }
+    },
+    "/users/login": {
+      "post": {
+        "tags": ["Users"],
+        "summary": "Log in and get a JWT",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["email", "password"],
+                "properties": { "email": { "type": "string" }, "password": { "type": "string" } }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "OK", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AuthResponse" } } } },
+          "401": { "$ref": "#/components/responses/Unauthorized" }
+        }
+      }
+    },
+    "/users/me": {
+      "get": {
+        "tags": ["Users"],
+        "summary": "Current user",
+        "security": [{ "bearerAuth": [] }],
+        "responses": { "200": { "description": "OK" }, "401": { "$ref": "#/components/responses/Unauthorized" } }
+      }
+    },
+    "/services": {
+      "get": {
+        "tags": ["Services"],
+        "summary": "List services (filter, sort, fields, pagination)",
+        "parameters": [
+          { "name": "category", "in": "query", "schema": { "type": "string" } },
+          { "name": "price[gte]", "in": "query", "schema": { "type": "number" } },
+          { "name": "price[lte]", "in": "query", "schema": { "type": "number" } },
+          { "name": "sort", "in": "query", "schema": { "type": "string", "example": "price,-ratingsAverage" } },
+          { "name": "fields", "in": "query", "schema": { "type": "string", "example": "name,price" } },
+          { "name": "page", "in": "query", "schema": { "type": "integer" } },
+          { "name": "limit", "in": "query", "schema": { "type": "integer" } }
+        ],
+        "responses": { "200": { "description": "OK" } }
+      },
+      "post": {
+        "tags": ["Services"],
+        "summary": "Create a service (coach only)",
+        "security": [{ "bearerAuth": [] }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ServiceInput" } } } },
+        "responses": {
+          "201": { "description": "Created" },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" }
+        }
+      }
+    },
+    "/services/{id}": {
+      "parameters": [{ "$ref": "#/components/parameters/Id" }],
+      "get": {
+        "tags": ["Services"],
+        "summary": "Get a service",
+        "responses": { "200": { "description": "OK" }, "404": { "$ref": "#/components/responses/NotFound" } }
+      },
+      "patch": {
+        "tags": ["Services"],
+        "summary": "Update your own service",
+        "security": [{ "bearerAuth": [] }],
+        "requestBody": { "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ServiceInput" } } } },
+        "responses": { "200": { "description": "OK" }, "403": { "$ref": "#/components/responses/Forbidden" }, "404": { "$ref": "#/components/responses/NotFound" } }
+      },
+      "delete": {
+        "tags": ["Services"],
+        "summary": "Delete your own service",
+        "security": [{ "bearerAuth": [] }],
+        "responses": { "204": { "description": "Deleted" }, "403": { "$ref": "#/components/responses/Forbidden" }, "404": { "$ref": "#/components/responses/NotFound" } }
+      }
+    },
+    "/availabilities": {
+      "get": {
+        "tags": ["Availabilities"],
+        "summary": "List time slots",
+        "parameters": [{ "name": "coach", "in": "query", "schema": { "type": "string" } }],
+        "responses": { "200": { "description": "OK" } }
+      },
+      "post": {
+        "tags": ["Availabilities"],
+        "summary": "Create a time slot (coach only)",
+        "security": [{ "bearerAuth": [] }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AvailabilityInput" } } } },
+        "responses": { "201": { "description": "Created" }, "400": { "$ref": "#/components/responses/BadRequest" }, "403": { "$ref": "#/components/responses/Forbidden" } }
+      }
+    },
+    "/availabilities/{id}": {
+      "parameters": [{ "$ref": "#/components/parameters/Id" }],
+      "get": {
+        "tags": ["Availabilities"],
+        "summary": "Get a time slot",
+        "responses": { "200": { "description": "OK" }, "404": { "$ref": "#/components/responses/NotFound" } }
+      },
+      "patch": {
+        "tags": ["Availabilities"],
+        "summary": "Change the times of your own free slot",
+        "security": [{ "bearerAuth": [] }],
+        "requestBody": { "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AvailabilityInput" } } } },
+        "responses": { "200": { "description": "OK" }, "400": { "$ref": "#/components/responses/BadRequest" }, "403": { "$ref": "#/components/responses/Forbidden" } }
+      },
+      "delete": {
+        "tags": ["Availabilities"],
+        "summary": "Delete your own free slot",
+        "security": [{ "bearerAuth": [] }],
+        "responses": { "204": { "description": "Deleted" }, "400": { "$ref": "#/components/responses/BadRequest" }, "403": { "$ref": "#/components/responses/Forbidden" } }
+      }
+    },
+    "/bookings": {
+      "post": {
+        "tags": ["Bookings"],
+        "summary": "Book a slot",
+        "security": [{ "bearerAuth": [] }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/BookingInput" } } } },
+        "responses": {
+          "201": { "description": "Created", "content": { "application/json": { "schema": { "type": "object", "properties": { "data": { "type": "object", "properties": { "booking": { "$ref": "#/components/schemas/Booking" } } } } } } } },
+          "400": { "description": "Slot taken, past, or belonging to another coach" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        }
+      }
+    },
+    "/bookings/checkout-session": {
+      "post": {
+        "tags": ["Bookings"],
+        "summary": "Start a Stripe Checkout payment; the booking is created by the Stripe webhook",
+        "security": [{ "bearerAuth": [] }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/BookingInput" } } } },
+        "responses": { "200": { "description": "Stripe session (redirect the client to session.url)" }, "400": { "$ref": "#/components/responses/BadRequest" } }
+      }
+    },
+    "/bookings/my-bookings": {
+      "get": {
+        "tags": ["Bookings"],
+        "summary": "My bookings",
+        "security": [{ "bearerAuth": [] }],
+        "responses": { "200": { "description": "OK" } }
+      }
+    },
+    "/bookings/{id}/cancel": {
+      "parameters": [{ "$ref": "#/components/parameters/Id" }],
+      "patch": {
+        "tags": ["Bookings"],
+        "summary": "Cancel my booking (at least 24 h before)",
+        "security": [{ "bearerAuth": [] }],
+        "responses": { "200": { "description": "Cancelled" }, "400": { "$ref": "#/components/responses/BadRequest" }, "403": { "$ref": "#/components/responses/Forbidden" } }
+      }
+    },
+    "/reviews": {
+      "post": {
+        "tags": ["Reviews"],
+        "summary": "Review a service after a completed booking",
+        "security": [{ "bearerAuth": [] }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ReviewInput" } } } },
+        "responses": { "201": { "description": "Created" }, "403": { "$ref": "#/components/responses/Forbidden" } }
+      }
+    },
+    "/reviews/service/{serviceId}": {
+      "get": {
+        "tags": ["Reviews"],
+        "summary": "Reviews of a service",
+        "parameters": [{ "name": "serviceId", "in": "path", "required": true, "schema": { "type": "string" } }],
+        "responses": { "200": { "description": "OK" } }
+      }
+    },
+    "/reviews/{id}": {
+      "parameters": [{ "$ref": "#/components/parameters/Id" }],
+      "delete": {
+        "tags": ["Reviews"],
+        "summary": "Delete my review (or any review as admin)",
+        "security": [{ "bearerAuth": [] }],
+        "responses": { "204": { "description": "Deleted" }, "403": { "$ref": "#/components/responses/Forbidden" } }
+      }
+    }
+  }
+}
