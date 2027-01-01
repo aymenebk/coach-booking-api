@@ -34,8 +34,8 @@ describe('Services', () => {
     await createService(coach.token);
 
     const res = await request(app).get('/api/v1/services?name[$ne]=nothing');
-    expect(res.status).toBe(200);
-    expect(res.body.results).toBe(0); // l'opérateur est retiré : pas de "tout sauf"
+    // Avant la correction : 200 avec tous les services. L'opérateur retiré, "name: {}" est refusé.
+    expect(res.status).toBe(400);
   });
 
   test('only the owner can update, and cannot change coach or ratings', async () => {
